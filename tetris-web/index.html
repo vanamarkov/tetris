@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Тетрис</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%}
+body{background:#14181c;color:#e6eef2;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:8px;
+touch-action:manipulation;user-select:none;-webkit-user-select:none}
+h1{margin:0;font-size:22px}
+#info{font-size:16px}
+canvas{height:min(56vh,480px);width:auto;aspect-ratio:1/2;background:#0b0e10;border:2px solid #2b343b;border-radius:6px}
+.pad{display:grid;grid-template-columns:repeat(3,76px);gap:8px}
+.pad button,.restart{font-size:26px;height:60px;border-radius:12px;border:0;background:#2b343b;color:#e6eef2;cursor:pointer}
+.pad button:active{background:#3d4a53}
+.restart{font-size:16px;height:40px;padding:0 18px}
+.hint{font-size:13px;color:#92a5b0;text-align:center}
+</style>
+</head>
+<body>
+<h1>Тетрис</h1>
+<div id="info"></div>
+<canvas id="c" width="240" height="480"></canvas>
+
+<div class="pad">
+  <button id="bLeft" aria-label="Влево">←</button>
+  <button id="bRot" aria-label="Повернуть">⟳</button>
+  <button id="bRight" aria-label="Вправо">→</button>
+  <button id="bDown" aria-label="Вниз">↓</button>
+  <button id="bDrop" aria-label="Сбросить">⤓</button>
+  <button id="bNew" aria-label="Заново" style="font-size:16px">Заново</button>
+</div>
+<div class="hint">Клавиатура: ← → ↑ ↓, пробел — сбросить, R — заново</div>
+
+<script>
+var COLS = 10, ROWS = 20, S = 24;
+var SHAPES = {
+  I: [[1,1,1,1]],
+  O: [[1,1],[1,1]],
+  T: [[0,1,0],[1,1,1]],
+  S: [[0,1,1],[1,1,0]],
+  Z: [[1,1,0],[0,1,1]],
+  J: [[1,0,0],[1,1,1]],
+  L: [[0,0,1],[1,1,1]]
+};
+var COLORS = {I:"#4dd0e1",O:"#ffd54f",T:"#ba68c8",S:"#81c784",Z:"#e57373",J:"#64b5f6",L:"#ffb74d"};
+var NAMES = Object.keys(SHAPES);
+
+var canvas = document.getElementById("c");
+var ctx = canvas.getContext("2d");
+var info = document.getElementById("info");
+
+var board, piece, score, lines, over, timer;
+
+function emptyBoard() {
+  var b = [];
+  for (var y = 0; y < ROWS; y++) b.push(new Array(COLS).fill(null));
+  return b;
+}
+
+// Поворот фигуры на 90 градусов по часовой стрелке
+function rotate(shape) {
+  return shape[0].map(function (_, i) {
+    return shape.map(function (row) { return row[i]; }).reverse();
+  });
+}
+
+function fits(shape, x, y) {
+  for (var r = 0; r < shape.length; r++) {
+    for (var c = 0; c < shape[r].length; c++) {
+      if (!shape[r][c]) continue;
+      var nx = x + c, ny = y + r;
+      if (nx < 0 || nx >= COLS || ny >= ROWS) return false;
+      if (ny >= 0 && board[ny][nx]) return false;
+    }
+  }
+  return true;
+}
+
+function newPiece() {
+  var name = NAMES[Math.floor(Math.random() * NAMES.length)];
+  var shape = SHAPES[name];
+  piece = { name: name, shape: shape, x: Math.floor(COLS / 2 - shape[0].length / 2), y: 0 };
+  if (!fits(piece.shape, piece.x, piece.y)) over = true;
+}
+
+function move(dx, dy) {
+  if (over) return false;
+  if (fits(piece.shape, piece.x + dx, piece.y + dy)) {
+    piece.x += dx;
+    piece.y += dy;
+    return true;
+  }
+  return false;
+}
+
+function lock() {
+  piece.shape.forEach(function (row, r) {
+    row.forEach(function (cell, c) {
+      if (cell) board[piece.y + r][piece.x + c] = piece.name;
+    });
+  });
+  clearLines();
+  newPiece();
+}
+
+// Убираем заполненные строки
+function clearLines() {
+  var rest = board.filter(function (row) {
+    return row.some(function (cell) { return cell === null; });
+  });
+  var cleared = ROWS - rest.length;
+  for (var i = 0; i < cleared; i++) rest.unshift(new Array(COLS).fill(null));
+  board = rest;
+  lines += cleared;
+  score += [0, 100, 300, 500, 800][cleared];
+}
+
+function down() {
+  if (!move(0, 1)) lock();
+}
+
+function turn() {
+  if (over) return;
+  var next = rotate(piece.shape);
+  var kicks = [0, -1, 1, -2, 2];
+  for (var i = 0; i < kicks.length; i++) {
+    if (fits(next, piece.x + kicks[i], piece.y)) {
+      piece.shape = next;
+      piece.x += kicks[i];
+      break;
+    }
+  }
+  draw();
+}
+
+function hardDrop() {
+  if (over) return;
+  while (move(0, 1)) {}
+  lock();
+  draw();
+}
+
+function cell(x, y, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x * S, y * S, S, S);
+  ctx.strokeStyle = "#0b0e10";
+  ctx.strokeRect(x * S + 0.5, y * S + 0.5, S - 1, S - 1);
+}
+
+function draw() {
+  ctx.fillStyle = "#0b0e10";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (var y = 0; y < ROWS; y++) {
+    for (var x = 0; x < COLS; x++) {
+      if (board[y][x]) cell(x, y, COLORS[board[y][x]]);
+    }
+  }
+  if (!over) {
+    piece.shape.forEach(function (row, r) {
+      row.forEach(function (v, c) {
+        if (v) cell(piece.x + c, piece.y + r, COLORS[piece.name]);
+      });
+    });
+  } else {
+    ctx.fillStyle = "rgba(0,0,0,0.65)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#fff";
+    ctx.textAlign = "center";
+    ctx.font = "bold 24px system-ui, sans-serif";
+    ctx.fillText("Игра окончена", canvas.width / 2, canvas.height / 2 - 6);
+    ctx.font = "16px system-ui, sans-serif";
+    ctx.fillText("Нажмите «Заново»", canvas.width / 2, canvas.height / 2 + 22);
+  }
+  info.textContent = "Счёт: " + score + "   Линии: " + lines;
+}
+
+// Игровой цикл: фигура сама опускается
+function tick() {
+  if (over) { draw(); return; }
+  down();
+  draw();
+  var level = Math.floor(lines / 10);
+  timer = setTimeout(tick, Math.max(100, 500 - level * 40));
+}
+
+function start() {
+  clearTimeout(timer);
+  board = emptyBoard();
+  score = 0;
+  lines = 0;
+  over = false;
+  newPiece();
+  draw();
+  timer = setTimeout(tick, 500);
+}
+
+// Кнопки: нажатие и удержание
+function hold(id, fn) {
+  var btn = document.getElementById(id);
+  var delay, repeat;
+  function stop() { clearTimeout(delay); clearInterval(repeat); }
+  btn.addEventListener("pointerdown", function (e) {
+    e.preventDefault();
+    fn();
+    delay = setTimeout(function () { repeat = setInterval(fn, 90); }, 250);
+  });
+  ["pointerup", "pointerleave", "pointercancel"].forEach(function (ev) {
+    btn.addEventListener(ev, stop);
+  });
+}
+function tap(id, fn) {
+  document.getElementById(id).addEventListener("pointerdown", function (e) {
+    e.preventDefault();
+    fn();
+  });
+}
+
+hold("bLeft", function () { move(-1, 0); draw(); });
+hold("bRight", function () { move(1, 0); draw(); });
+hold("bDown", function () { if (!over) down(); draw(); });
+tap("bRot", turn);
+tap("bDrop", hardDrop);
+tap("bNew", start);
+
+// Клавиатура
+document.addEventListener("keydown", function (e) {
+  var k = e.key;
+  if (["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", " "].indexOf(k) !== -1) e.preventDefault();
+  if (k === "ArrowLeft") { move(-1, 0); draw(); }
+  else if (k === "ArrowRight") { move(1, 0); draw(); }
+  else if (k === "ArrowDown") { if (!over) down(); draw(); }
+  else if (k === "ArrowUp") turn();
+  else if (k === " ") hardDrop();
+  else if (k === "r" || k === "R" || k === "к" || k === "К") start();
+});
+
+start();
+</script>
+</body>
+</html>
